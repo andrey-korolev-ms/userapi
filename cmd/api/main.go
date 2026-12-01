@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -50,5 +51,35 @@ func run() error {
 	userH := handler.NewUserHandler(userSvc, log)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("")
+	mux.HandleFunc("GET /users/{id}", userH.GetByID)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	//--------------------------------
+
+	server := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	go func() {
+		log.Info("http server started", "addr", cfg.HTTPAddr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server failed", "err", err)
+		}
+	}()
+	<-ctx.Done()
+	log.Info("shutdown signal received")
+
+	shutCtx, cancelShut := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancelShut()
+
+	if err := server.Shutdown(shutCtx); err != nil {
+		return fmt.Errorf("graceful shutdown %w", err)
+	}
+	log.Info("server stopped")
+	return nil
 }
